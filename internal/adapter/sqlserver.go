@@ -614,7 +614,10 @@ func (sqlserverAdapter) Classify(ctx context.Context, sql string, params map[str
 // compiles exactly as it will run.
 //
 // A statement that does not compile is opaque, which is not an error: the
-// engine answered. An error is a failure to ask, such as a refused login.
+// engine answered. An error is a failure to ask, such as a refused login. One
+// that does not compile because it names a missing table or column also
+// carries the engine's message, so the caller can report the mistake rather
+// than ask an operator to authorise it.
 func (c *mssqlConn) plan(ctx context.Context, statements []string, params map[string]string) ([]sqlscan.Statement, error) {
 	if c.broken {
 		return nil, &LocalError{Msg: "the sqlserver connection is no longer usable"}
@@ -628,20 +631,29 @@ func (c *mssqlConn) plan(ctx context.Context, statements []string, params map[st
 			c.fail(ctx, err)
 			return nil, mssqlFailure(ctx, err, "requesting a plan-only session")
 		}
-		plan, err := readPlan(ctx, c.conn, mssqlPlanText(stmt, params))
+		text := mssqlPlanText(stmt, params)
+		plan, err := readPlan(ctx, c.conn, text)
 		var class sqlscan.Class
-		var why string
+		var why, schemaErr string
 		var me mssql.Error
 		switch {
 		case err == nil:
 			class, why = mssqlShowplanClass(plan)
 		case errors.As(err, &me) && ctx.Err() == nil:
 			class, why = sqlscan.ClassOpaque, "did not compile: "+firstLine(mssqlErrorText(me))
+			if mssqlSchemaNumbers[me.Number] {
+				// The DECLARE line put in front of the statement is not the
+				// user's, so the line number is reported against their text.
+				if text != stmt && me.LineNo > 1 {
+					me.LineNo--
+				}
+				schemaErr, _, _ = strings.Cut(mssqlErrorText(me), "\n")
+			}
 		default:
 			c.fail(ctx, err)
 			return nil, mssqlFailure(ctx, err, "")
 		}
-		out = append(out, sqlscan.Statement{Index: i + 1, Class: class, DecidedBy: why})
+		out = append(out, sqlscan.Statement{Index: i + 1, Class: class, DecidedBy: why, SchemaError: schemaErr})
 	}
 	return out, nil
 }

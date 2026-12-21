@@ -7,6 +7,7 @@ import (
 
 	"github.com/geraldcsoftware/db-query/internal/pgfake"
 	"github.com/geraldcsoftware/db-query/internal/precheck"
+	"github.com/geraldcsoftware/db-query/internal/sqlscan"
 )
 
 // dryRun runs a query with --dry-run and decodes the document.
@@ -208,5 +209,31 @@ func TestDryRunOmitsSQLUnlessAsked(t *testing.T) {
 		"SELECT * FROM people WHERE pan = '"+literal+"'")
 	if !strings.Contains(out, literal) {
 		t.Error("--show-sql should include the SQL")
+	}
+}
+
+// A statement naming a missing table cannot run, so the gate reports it as the
+// run would have: the engine's message, the refresh hint and exit 3, with no
+// operator challenge in between.
+func TestGateReportsASchemaErrorAsAnError(t *testing.T) {
+	doc := precheck.Document{
+		Target: precheck.Target{Provider: "sqlserver", Host: "h", Database: "d"},
+		Decision: sqlscan.Decision{
+			Action:     sqlscan.ActionBlock,
+			ReasonCode: sqlscan.ReasonSchemaError,
+			Reason:     "Msg 208, Level 16, State 1, Line 1: Invalid object name 'custmers'.",
+		},
+	}
+	var errb strings.Builder
+	code := gate(doc, precheckFlags{}, precheck.Tuple{}, nil, commonFlags{output: "text"}, &errb)
+	if code != 3 {
+		t.Fatalf("code=%d, want 3; err=%q", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "Invalid object name 'custmers'") ||
+		!strings.Contains(errb.String(), "--refresh-schema") {
+		t.Errorf("stderr does not carry the engine message and hint: %q", errb.String())
+	}
+	if strings.Contains(errb.String(), "refusing") {
+		t.Errorf("a schema error is not a refusal: %q", errb.String())
 	}
 }

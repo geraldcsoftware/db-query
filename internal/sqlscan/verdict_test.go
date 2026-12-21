@@ -115,3 +115,45 @@ func contains(s, sub string) bool {
 		return false
 	})()
 }
+
+func TestDecideReportsAMissingObjectAsASchemaError(t *testing.T) {
+	v := Verdict{Statements: []Statement{{
+		Index: 1, Class: ClassOpaque, DecidedBy: "did not compile: Msg 208",
+		SchemaError: "Msg 208, Level 16, State 1, Line 1: Invalid object name 'custmers'.",
+	}}}
+	v.Reduce()
+	d := Decide(v, true)
+	if d.Action != ActionBlock || d.ReasonCode != ReasonSchemaError {
+		t.Fatalf("got %+v, want block/SCHEMA_ERROR", d)
+	}
+	// One statement: the engine's message alone, as a run would print it.
+	if d.Reason != v.Statements[0].SchemaError {
+		t.Errorf("reason %q, want the engine message", d.Reason)
+	}
+}
+
+func TestDecideNamesTheStatementOfASchemaError(t *testing.T) {
+	v := Verdict{Statements: []Statement{
+		{Index: 1, Class: ClassRead, DecidedBy: "SELECT"},
+		{Index: 2, Class: ClassOpaque, DecidedBy: "did not compile", SchemaError: "Invalid object name 'x'."},
+	}}
+	v.Reduce()
+	d := Decide(v, false)
+	if d.ReasonCode != ReasonSchemaError || !contains(d.Reason, "statement 2") {
+		t.Errorf("got %+v, want SCHEMA_ERROR naming statement 2", d)
+	}
+}
+
+// A script that creates a table and then reads it cannot plan the read, since
+// the planner sees the table before the create has run. That must still reach
+// the operator, not be refused as a typo.
+func TestDecideChallengesASchemaErrorAfterANonRead(t *testing.T) {
+	v := Verdict{Statements: []Statement{
+		{Index: 1, Class: ClassOpaque, DecidedBy: "CREATE TABLE"},
+		{Index: 2, Class: ClassOpaque, DecidedBy: "did not compile", SchemaError: "Invalid object name 't'."},
+	}}
+	v.Reduce()
+	if d := Decide(v, false); d.Action != ActionChallenge || d.ReasonCode != ReasonClassOpaque {
+		t.Errorf("got %+v, want challenge/CLASS_OPAQUE", d)
+	}
+}

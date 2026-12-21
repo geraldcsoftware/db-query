@@ -116,6 +116,14 @@ func gate(doc precheck.Document, p precheckFlags, tuple precheck.Tuple, key []by
 		render.Error(stderr, c.output, "refusing to run: "+why)
 		return outcome.ExitCode()
 	default:
+		// A statement naming a table or column the database does not have
+		// cannot run, so it is reported the way the run would have reported
+		// it: the engine's message and the schema-error exit code, not a
+		// refusal.
+		if doc.Decision.ReasonCode == sqlscan.ReasonSchemaError {
+			render.Error(stderr, c.output, why+"\n"+session.RefreshSchemaHint)
+			return 3
+		}
 		render.Error(stderr, c.output, refusalMessage(doc, why))
 		return outcome.ExitCode()
 	}
