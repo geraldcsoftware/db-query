@@ -469,8 +469,8 @@ error:
 | `3`  | **schema error** — `adapter.IsSchemaError(res)` is true; the re-introspect-worthy signal |
 | `4`  | other SQL error — the client ran and exited nonzero but is not a schema error |
 
-On code `3` the CLI does **not** auto-reintrospect; it prints a hint to re-run
-with `--refresh-schema`. Keeping the rebuild behind the explicit flag (and off
+On code `3` the CLI does **not** auto-reintrospect; it prints a hint to run
+`db-query schema --refresh-schema`. Keeping the rebuild behind the explicit flag (and off
 the error path) preserves the single, predictable cache-refresh trigger from
 §13.2.
 
@@ -1358,8 +1358,29 @@ tidy-up.
 **SQL Server treats an unplannable statement as opaque.** A batch that does not
 compile is not thereby safe, and the plan must contain no write operation at
 all. A failure to plan for a reason that is not policy, a missing table, say,
-stays distinguishable through the existing `IsSchemaError` path rather than
-being reported as a refusal.
+stays distinguishable rather than being reported as a refusal: a statement
+that fails to compile with error 207 (invalid column) or 208 (invalid object)
+carries the engine's message in `schema_error`, and when every statement
+before it reads, the decision is `block` with `SCHEMA_ERROR`. The CLI prints
+the message with a hint to run `schema --refresh-schema` and exits **3**, as a run-time
+schema error would. Nothing is sent, so nothing is lost by not asking.
+
+The guard on earlier statements matters. A script that creates a table and
+then selects from it cannot plan the select, because the planner sees the
+table before the create has run. A read creates nothing, so a missing object
+behind reads alone is genuinely missing; behind anything else the statement
+stays opaque and meets the operator challenge. The guard sees only what the
+lexical pre-pass split, which is on semicolons: a create and a read separated
+by a newline alone are one statement, and are reported as `SCHEMA_ERROR`. That
+gap is accepted; a semicolon between the two avoids it.
+
+Control flow within one statement matters too. The planner compiles every
+branch, while a run resolves a table's name only on reaching the statement that
+uses it, so `IF OBJECT_ID('t') IS NOT NULL SELECT * FROM t` cannot be planned
+without `t` and yet runs. A statement holding `IF`, `WHILE`, `TRY`, `GOTO` or
+`RETURN` therefore stays opaque on error 208 and meets the challenge. Error 207
+is reported either way: a missing column on a table that exists fails the whole
+batch, whichever branch names it.
 
 #### Build consequences
 
@@ -1507,6 +1528,7 @@ treats it as a refusal.
 | `PARSER_UNAVAILABLE` | built without the classifier for this provider | block |
 | `PRECHECK_INCOMPLETE` | classification could not be completed | challenge |
 | `DIGEST_MISMATCH` | the tuple differs from the one pre-checked | block |
+| `SCHEMA_ERROR` | a statement names a table or column the database lacks, behind reads only | block (CLI exit 3) |
 
 `block` refuses outright. `challenge` routes to §13.12's operator challenge.
 Exit codes follow §13.12: **5** for a refusal, **6** for `DIGEST_MISMATCH`,

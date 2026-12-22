@@ -614,7 +614,10 @@ func (sqlserverAdapter) Classify(ctx context.Context, sql string, params map[str
 // compiles exactly as it will run.
 //
 // A statement that does not compile is opaque, which is not an error: the
-// engine answered. An error is a failure to ask, such as a refused login.
+// engine answered. An error is a failure to ask, such as a refused login. One
+// that does not compile because it names a missing table or column, and so
+// cannot run either, also carries the engine's message, so the caller can
+// report the mistake rather than ask an operator to authorise it.
 func (c *mssqlConn) plan(ctx context.Context, statements []string, params map[string]string) ([]sqlscan.Statement, error) {
 	if c.broken {
 		return nil, &LocalError{Msg: "the sqlserver connection is no longer usable"}
@@ -628,22 +631,47 @@ func (c *mssqlConn) plan(ctx context.Context, statements []string, params map[st
 			c.fail(ctx, err)
 			return nil, mssqlFailure(ctx, err, "requesting a plan-only session")
 		}
-		plan, err := readPlan(ctx, c.conn, mssqlPlanText(stmt, params))
+		text := mssqlPlanText(stmt, params)
+		plan, err := readPlan(ctx, c.conn, text)
 		var class sqlscan.Class
-		var why string
+		var why, schemaErr string
 		var me mssql.Error
 		switch {
 		case err == nil:
 			class, why = mssqlShowplanClass(plan)
 		case errors.As(err, &me) && ctx.Err() == nil:
 			class, why = sqlscan.ClassOpaque, "did not compile: "+firstLine(mssqlErrorText(me))
+			if mssqlCertainSchemaError(me, stmt) {
+				// The DECLARE line put in front of the statement is not the
+				// user's, so the line number is reported against their text.
+				if text != stmt && me.LineNo > 1 {
+					me.LineNo--
+				}
+				schemaErr, _, _ = strings.Cut(mssqlErrorText(me), "\n")
+			}
 		default:
 			c.fail(ctx, err)
 			return nil, mssqlFailure(ctx, err, "")
 		}
-		out = append(out, sqlscan.Statement{Index: i + 1, Class: class, DecidedBy: why})
+		out = append(out, sqlscan.Statement{Index: i + 1, Class: class, DecidedBy: why, SchemaError: schemaErr})
 	}
 	return out, nil
+}
+
+// mssqlCertainSchemaError reports whether a failure to plan stmt proves that
+// running it would fail too, because it names a missing table or column.
+//
+// The planner compiles every branch, but a run resolves a table's name only
+// when it reaches the statement that uses it. IF OBJECT_ID('t') IS NOT NULL
+// SELECT * FROM t therefore cannot be planned without t and yet runs, so a
+// missing table (208) proves nothing where control flow may skip it. A missing
+// column (207) on a table that exists is not deferred: it fails the whole
+// batch, whichever branch it is in.
+func mssqlCertainSchemaError(e mssql.Error, stmt string) bool {
+	if !mssqlSchemaNumbers[e.Number] {
+		return false
+	}
+	return e.Number != 208 || !sqlscan.HasConditional(stmt)
 }
 
 // mssqlPlanText puts a DECLARE for each bound parameter a statement references

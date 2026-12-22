@@ -655,8 +655,8 @@ func TestQuerySchemaErrorHint(t *testing.T) {
 	if code != 3 {
 		t.Fatalf("code = %d, want 3 (schema error)", code)
 	}
-	if !strings.Contains(errb, "--refresh-schema") {
-		t.Fatalf("schema error must hint at --refresh-schema, err=%q", errb)
+	if !strings.Contains(errb, "db-query schema --refresh-schema") {
+		t.Fatalf("schema error must hint at schema --refresh-schema, err=%q", errb)
 	}
 }
 

@@ -94,6 +94,12 @@ func Setup(c CommonFlags, stderr io.Writer) (Resolved, int) {
 	return Resolved{Adapter: a, Cred: cred, Host: host}, 0
 }
 
+// RefreshSchemaHint follows a schema error in the user's own query. It names
+// the schema command, not a re-run of the query: the error comes from the live
+// database, so the same query fails again whatever the cache holds, and on SQL
+// Server it fails at the pre-check, before query's own --refresh-schema acts.
+const RefreshSchemaHint = "hint: check the table and column names; db-query schema --refresh-schema lists the current ones (use the same host and database)"
+
 // RunOnce runs a query against a resolved host and returns its result,
 // applying the exit-code contract: 1 (the submission could not be sent, or
 // the reply could not be read), 2 (the run could not happen: it timed out or
@@ -124,7 +130,7 @@ func RunOnce(s *Session, q adapter.Query, c CommonFlags, hintRefresh bool, stder
 			return adapter.Result{}, 4
 		}
 		if hintRefresh {
-			msg += "\nhint: the schema may have changed — re-run with --refresh-schema to rebuild the schema cache"
+			msg += "\n" + RefreshSchemaHint
 		}
 		render.Error(stderr, c.Output, msg)
 		return adapter.Result{}, 3

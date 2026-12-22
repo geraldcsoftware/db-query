@@ -306,6 +306,34 @@ func TestSQLServerFailure(t *testing.T) {
 	})
 }
 
+// A failure to plan is reported as the user's mistake, with no way to run the
+// query, only when the run is bound to fail as well. A missing table in a
+// branch the run may skip is not.
+func TestSQLServerCertainSchemaError(t *testing.T) {
+	tests := []struct {
+		name   string
+		number int32
+		stmt   string
+		want   bool
+	}{
+		{"missing table", 208, "SELECT * FROM ghosts", true},
+		{"missing column", 207, "SELECT ghost FROM people", true},
+		{"another error", 102, "SELEC 1", false},
+		{"table behind a guard", 208, "if OBJECT_ID('ghosts') IS NOT NULL SELECT * FROM ghosts", false},
+		{"table in a try block", 208, "BEGIN TRY SELECT * FROM ghosts END TRY BEGIN CATCH SELECT 1 END CATCH", false},
+		{"table after a return", 208, "SELECT 1 RETURN\nSELECT * FROM ghosts", false},
+		{"column behind a guard", 207, "IF 1 = 0 SELECT ghost FROM people", true},
+		{"keyword only in text and names", 208, "SELECT 'if', [while], IIF(1 = 1, 1, 0) FROM ghosts WHERE a = @if -- try", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mssqlCertainSchemaError(mssql.Error{Number: tt.number}, tt.stmt); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestSQLServerListDatabasesSQL pins the candidate-list predicates. tempdb is
 // excluded by name rather than by database_id: the familiar master=1, tempdb=2
 // mapping is not documented by Microsoft as a stable contract (design.md §13.9).

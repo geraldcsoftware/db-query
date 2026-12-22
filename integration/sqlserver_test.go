@@ -331,22 +331,46 @@ func TestSQLServerIntrospection(t *testing.T) {
 			}
 		}
 	})
-	// Exit 5, where the Postgres suite asserts 3 for the same query, and the
-	// difference is structural rather than a quirk. SQL Server has no local
-	// grammar, so every statement is classified by asking the engine for a
-	// plan, and SHOWPLAN_XML cannot compile one naming a column that does
-	// not exist. ParsePlan reads that failure as opaque ("did not compile"),
-	// opaque is permitted on no host, and the query is refused before it
-	// runs for real. The invalid column is still caught, one layer earlier
-	// than on Postgres, which is why exit 3 is not reachable here.
-	//
-	// This case asserted a hint reading "introspect" until the schema cache
-	// reworded it, and the wording it moved to was never the reason it
-	// failed: the code is the stable claim.
-	t.Run("an invalid column is caught by the pre-check, exit 5", func(t *testing.T) {
+	// Exit 3, as on Postgres, though it is caught one layer earlier. SQL
+	// Server has no local grammar, so every statement is classified by asking
+	// the engine for a plan, and SHOWPLAN_XML cannot compile one naming a
+	// column that does not exist. The pre-check reads that failure (error 207
+	// or 208) as a schema error rather than as an opaque statement for the
+	// operator to authorise, so the query is never sent and the engine's own
+	// message is printed (docs/design.md §13.13, issue #59).
+	t.Run("an invalid column is a schema error, exit 3", func(t *testing.T) {
 		res := runTool(t, nil, "query", "--host", "mssql", "SELECT no_such_column FROM people")
+		if res.code != 3 {
+			t.Fatalf("code = %d, want 3 (schema error); stderr=%s", res.code, res.stderr)
+		}
+		if !strings.Contains(res.stderr, "no_such_column") || strings.Contains(res.stderr, "To run it, type") {
+			t.Fatalf("stderr should carry the engine message and no challenge: %s", res.stderr)
+		}
+	})
+	// A script that creates a table and then reads it cannot plan the read,
+	// because the planner sees the table before the create has run. That is
+	// not a typo, so it must still meet the operator challenge (exit 5 here,
+	// with no terminal to answer it) rather than be reported as one.
+	t.Run("a missing table behind a create still meets the challenge", func(t *testing.T) {
+		res := runTool(t, nil, "query", "--host", "mssql",
+			"CREATE TABLE #scratch (id int); SELECT id FROM #scratch")
 		if res.code != 5 {
-			t.Fatalf("code = %d, want 5 (refused: the plan does not compile); stderr=%s", res.code, res.stderr)
+			t.Fatalf("code = %d, want 5 (challenged, not a schema error); stderr=%s", res.code, res.stderr)
+		}
+	})
+	// The planner compiles the branch the run would skip, so a guard against a
+	// missing table fails to plan although it runs.
+	t.Run("a missing table behind an IF guard still meets the challenge", func(t *testing.T) {
+		res := runTool(t, nil, "query", "--host", "mssql",
+			"IF OBJECT_ID('ghosts') IS NOT NULL SELECT * FROM ghosts")
+		if res.code != 5 {
+			t.Fatalf("code = %d, want 5 (challenged, not a schema error); stderr=%s", res.code, res.stderr)
+		}
+	})
+	t.Run("an invalid table is a schema error, exit 3", func(t *testing.T) {
+		res := runTool(t, nil, "query", "--host", "mssql", "SELECT * FROM peopel")
+		if res.code != 3 || !strings.Contains(res.stderr, "peopel") {
+			t.Fatalf("code = %d, want 3 naming the table; stderr=%s", res.code, res.stderr)
 		}
 	})
 }

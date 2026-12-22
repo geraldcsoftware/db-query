@@ -54,6 +54,12 @@ type Statement struct {
 	Class     Class  `json:"-"`
 	ClassName string `json:"class"`
 	DecidedBy string `json:"decided_by"`
+	// SchemaError is set when the mechanism found that the statement names a
+	// table or column the database does not have, and holds the engine's own
+	// message. The statement is still opaque: it was not classified. What the
+	// field adds is that it cannot run as written, which Decide may report as
+	// an error instead of asking an operator to authorise a certain failure.
+	SchemaError string `json:"schema_error,omitempty"`
 }
 
 // Verdict is a whole submission's classification.
@@ -127,6 +133,7 @@ const (
 	ReasonParserUnavailable   ReasonCode = "PARSER_UNAVAILABLE"
 	ReasonPrecheckIncomplete  ReasonCode = "PRECHECK_INCOMPLETE"
 	ReasonDigestMismatch      ReasonCode = "DIGEST_MISMATCH"
+	ReasonSchemaError         ReasonCode = "SCHEMA_ERROR"
 )
 
 // CodeFor maps a class to the reason code that reports it.
@@ -155,7 +162,8 @@ const (
 	// legitimate, but nothing short of a human may authorise it.
 	ActionChallenge Action = "challenge"
 	// ActionBlock refuses outright. Reserved for submissions no operator
-	// should be asked to wave through, such as a client directive.
+	// should be asked to wave through, such as a client directive, or one
+	// that names a table the database does not have and so cannot run.
 	ActionBlock Action = "block"
 )
 
@@ -178,6 +186,9 @@ func Decide(v Verdict, readOnly bool) Decision {
 			Reason:     "permitted on this host: " + v.Class.String(),
 		}
 	}
+	if d, ok := schemaFailure(v); ok {
+		return d
+	}
 	// Name the first statement at the deciding class: a refusal that cannot
 	// say which statement of twelve caused it is not actionable.
 	for _, s := range v.Statements {
@@ -190,4 +201,31 @@ func Decide(v Verdict, readOnly bool) Decision {
 		}
 	}
 	return Decision{Action: ActionChallenge, ReasonCode: CodeFor(v.Class), Reason: v.Class.String()}
+}
+
+// schemaFailure reports a submission that cannot run because a statement names
+// a table or column the database does not have (docs/design.md §13.13). Asking
+// an operator to authorise it would only lead to the same error, one prompt
+// later.
+//
+// It holds only while every statement before that one reads. A script that
+// creates a table and then selects from it fails to plan the select, because
+// the planner sees the table before the create has run; reporting that as an
+// error would refuse a script that works. A read creates nothing, so a missing
+// object behind reads alone is genuinely missing. Anything else falls through
+// to the operator challenge, as before.
+func schemaFailure(v Verdict) (Decision, bool) {
+	for _, s := range v.Statements {
+		if s.SchemaError != "" {
+			reason := s.SchemaError
+			if len(v.Statements) > 1 {
+				reason = fmt.Sprintf("statement %d: %s", s.Index, reason)
+			}
+			return Decision{Action: ActionBlock, ReasonCode: ReasonSchemaError, Reason: reason}, true
+		}
+		if s.Class != ClassRead {
+			return Decision{}, false
+		}
+	}
+	return Decision{}, false
 }
