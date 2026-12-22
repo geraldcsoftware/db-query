@@ -572,8 +572,8 @@ not run.
 
 - `--refresh-schema` (on `query`, `schema`, and `introspect`) rebuilds the cache first.
 - `db-query introspect` always rebuilds the cache and prints the schema.
-- A schema error (exit code `3`) does **not** auto-rebuild — re-run with
-  `--refresh-schema`, the only trigger that rebuilds the cache.
+- A schema error (exit code `3`) does **not** auto-rebuild — run
+  `db-query schema --refresh-schema` to rebuild the cache and list what is there.
 
 ### Database list cache
 
@@ -601,7 +601,7 @@ replace the previous server's names.
 | `0`  | success |
 | `1`  | config, usage, or credential error |
 | `2`  | the run could not happen: `--timeout` expired |
-| `3`  | schema error — the query references an unknown table or column (re-run with `--refresh-schema`) |
+| `3`  | schema error — the query references an unknown table or column (list the current ones with `db-query schema --refresh-schema`) |
 | `4`  | other SQL error, or the server could not be reached |
 | `5`  | refused by [safety screening](#query-safety-screening), or declined at the operator challenge |
 | `6`  | a `--precheck` token was presented for a different query, parameters, or target |

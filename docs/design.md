@@ -469,8 +469,8 @@ error:
 | `3`  | **schema error** — `adapter.IsSchemaError(res)` is true; the re-introspect-worthy signal |
 | `4`  | other SQL error — the client ran and exited nonzero but is not a schema error |
 
-On code `3` the CLI does **not** auto-reintrospect; it prints a hint to re-run
-with `--refresh-schema`. Keeping the rebuild behind the explicit flag (and off
+On code `3` the CLI does **not** auto-reintrospect; it prints a hint to run
+`db-query schema --refresh-schema`. Keeping the rebuild behind the explicit flag (and off
 the error path) preserves the single, predictable cache-refresh trigger from
 §13.2.
 
@@ -1362,14 +1362,17 @@ stays distinguishable rather than being reported as a refusal: a statement
 that fails to compile with error 207 (invalid column) or 208 (invalid object)
 carries the engine's message in `schema_error`, and when every statement
 before it reads, the decision is `block` with `SCHEMA_ERROR`. The CLI prints
-the message with the `--refresh-schema` hint and exits **3**, as a run-time
+the message with a hint to run `schema --refresh-schema` and exits **3**, as a run-time
 schema error would. Nothing is sent, so nothing is lost by not asking.
 
 The guard on earlier statements matters. A script that creates a table and
 then selects from it cannot plan the select, because the planner sees the
 table before the create has run. A read creates nothing, so a missing object
 behind reads alone is genuinely missing; behind anything else the statement
-stays opaque and meets the operator challenge.
+stays opaque and meets the operator challenge. The guard sees only what the
+lexical pre-pass split, which is on semicolons: a create and a read separated
+by a newline alone are one statement, and are reported as `SCHEMA_ERROR`. That
+gap is accepted; a semicolon between the two avoids it.
 
 #### Build consequences
 

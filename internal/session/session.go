@@ -94,8 +94,11 @@ func Setup(c CommonFlags, stderr io.Writer) (Resolved, int) {
 	return Resolved{Adapter: a, Cred: cred, Host: host}, 0
 }
 
-// RefreshSchemaHint follows a schema error in the user's own query.
-const RefreshSchemaHint = "hint: the schema may have changed — re-run with --refresh-schema to rebuild the schema cache"
+// RefreshSchemaHint follows a schema error in the user's own query. It names
+// the schema command, not a re-run of the query: the error comes from the live
+// database, so the same query fails again whatever the cache holds, and on SQL
+// Server it fails at the pre-check, before query's own --refresh-schema acts.
+const RefreshSchemaHint = "hint: check the table and column names; db-query schema --refresh-schema lists the current ones (use the same host and database)"
 
 // RunOnce runs a query against a resolved host and returns its result,
 // applying the exit-code contract: 1 (the submission could not be sent, or

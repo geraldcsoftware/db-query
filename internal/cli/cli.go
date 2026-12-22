@@ -152,7 +152,7 @@ Exit codes:
   0  success
   1  config, usage, or credential error
   2  the run could not happen: --timeout expired or the run was cancelled
-  3  schema error — the query references an unknown table or column; re-run with --refresh-schema
+  3  schema error — the query references an unknown table or column; list them with schema --refresh-schema
   4  other SQL error, or the server could not be reached
   5  refused by the safety gate — the query would modify state, or carries a client directive
   6  the query, parameters or target changed since they were checked

@@ -230,7 +230,7 @@ func TestGateReportsASchemaErrorAsAnError(t *testing.T) {
 		t.Fatalf("code=%d, want 3; err=%q", code, errb.String())
 	}
 	if !strings.Contains(errb.String(), "Invalid object name 'custmers'") ||
-		!strings.Contains(errb.String(), "--refresh-schema") {
+		!strings.Contains(errb.String(), "db-query schema --refresh-schema") {
 		t.Errorf("stderr does not carry the engine message and hint: %q", errb.String())
 	}
 	if strings.Contains(errb.String(), "refusing") {
