@@ -358,6 +358,15 @@ func TestSQLServerIntrospection(t *testing.T) {
 			t.Fatalf("code = %d, want 5 (challenged, not a schema error); stderr=%s", res.code, res.stderr)
 		}
 	})
+	// The planner compiles the branch the run would skip, so a guard against a
+	// missing table fails to plan although it runs.
+	t.Run("a missing table behind an IF guard still meets the challenge", func(t *testing.T) {
+		res := runTool(t, nil, "query", "--host", "mssql",
+			"IF OBJECT_ID('ghosts') IS NOT NULL SELECT * FROM ghosts")
+		if res.code != 5 {
+			t.Fatalf("code = %d, want 5 (challenged, not a schema error); stderr=%s", res.code, res.stderr)
+		}
+	})
 	t.Run("an invalid table is a schema error, exit 3", func(t *testing.T) {
 		res := runTool(t, nil, "query", "--host", "mssql", "SELECT * FROM peopel")
 		if res.code != 3 || !strings.Contains(res.stderr, "peopel") {

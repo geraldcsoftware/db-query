@@ -1374,6 +1374,14 @@ lexical pre-pass split, which is on semicolons: a create and a read separated
 by a newline alone are one statement, and are reported as `SCHEMA_ERROR`. That
 gap is accepted; a semicolon between the two avoids it.
 
+Control flow within one statement matters too. The planner compiles every
+branch, while a run resolves a table's name only on reaching the statement that
+uses it, so `IF OBJECT_ID('t') IS NOT NULL SELECT * FROM t` cannot be planned
+without `t` and yet runs. A statement holding `IF`, `WHILE`, `TRY`, `GOTO` or
+`RETURN` therefore stays opaque on error 208 and meets the challenge. Error 207
+is reported either way: a missing column on a table that exists fails the whole
+batch, whichever branch names it.
+
 #### Build consequences
 
 `pg_query_go` requires cgo, which the current release configuration forbids.
